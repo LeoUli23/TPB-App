@@ -389,6 +389,11 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
 .rr-pick .filters { margin-bottom: 4px; }
 .toast { pointer-events: none; }
 .fld .rr-list label.check { color: var(--text); font: 400 var(--step-0)/1.35 var(--font-ui); letter-spacing: normal; text-transform: none; }
+/* Links in der Ablage deutlich als Link (F-065, Version 13.2) */
+.file.is-link b { color: var(--gold-hi); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.file.is-link .ftype { color: var(--gold-hi); border-color: var(--gold); }
+.file.is-link .sub { color: var(--muted); }
+.link-arrow { text-decoration: none; display: inline-block; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
@@ -408,7 +413,7 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
   var SB_URL = "https://vibrpjzjwpzifpljjukp.supabase.co";
   var SB_KEY = "sb_publishable_lVHKTlObiihOnrm-724Wdg_oPmVxItB";
   var UI_KEY = "tpb-beta-ui";
-  var VERSION_LABEL = "Version 13.1 · Stand 27.11.2026";
+  var VERSION_LABEL = "Version 13.2 · Stand 03.12.2026";
 
   var $ = function (s) { return document.querySelector(s); };
   function esc(s) {
@@ -520,6 +525,15 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
   function fileUrl(id) { return new URL(swScope() + "datei/" + encodeURIComponent(id), location.href).href; }
 
   function isLead() { return !!(me && me.is_leitung); }
+  /* Administrator (F-067, Migration 013): Löschregel-Hinweis und Aufschub nur für ihn */
+  function isAdmin() { return !!(me && me.is_admin); }
+  /* Register (Leo 03.12.2026, F-064): Posaune mit Tenorhorn, Schlagzeug mit Pauke */
+  var GRUPPE = { Trompete: "Trompete", Horn: "Horn", Posaune: "Posaune", Tenorhorn: "Posaune", Tuba: "Tuba", Schlagzeug: "Schlagwerk", Pauke: "Schlagwerk" };
+  function gruppe(reg) { return GRUPPE[reg] || null; }
+  function myGruppe() { return me && me.active ? gruppe(me.register) : null; }
+  function inMyRegister(sid) { var g = myGruppe(); return !!(g && SEAT[sid] && gruppe(SEAT[sid].reg) === g); }
+  /* Platz bearbeiten (Zusage, Aushilfe, Platztausch): Leitung überall, Mitglieder im eigenen Register */
+  function canSeat(p, sid) { return isLead() || (p && p.status === "zugesagt" && inMyRegister(sid)); }
   /* Bühnenpläne speichern dürfen Leitung, Pauke und Schlagzeug (wie in der Datenbank, 008) */
   function canEditStage() { return !!(me && (me.is_leitung || me.register === "Pauke" || me.register === "Schlagzeug")); }
   function mySeat() { return me ? me.seat : null; }
@@ -577,7 +591,10 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
         phase = "login"; me = null; render(); return;
       }
       userEmail = u.data.user.email || "";
-      var r1 = chk(await sb.from("members").select("id,name,register,seat,is_leitung,sparte,active,user_id").eq("user_id", u.data.user.id).maybeSingle());
+      /* Administrator (Migration 013): fehlt die Spalte noch, ohne sie */
+      var r1 = await sb.from("members").select("id,name,register,seat,is_leitung,is_admin,sparte,active,user_id").eq("user_id", u.data.user.id).maybeSingle();
+      if (r1.error && !isNetErr(r1.error)) r1 = await sb.from("members").select("id,name,register,seat,is_leitung,sparte,active,user_id").eq("user_id", u.data.user.id).maybeSingle();
+      chk(r1);
       me = r1.data;
       if (!me || !me.active) { clearOffline(); phase = "noaccess"; render(); return; }
       var res = await Promise.all([
@@ -1071,6 +1088,13 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
     if (d.file_size) meta.push(sizeLabel(d.file_size));
     if (isLead() && readSummary(d.id)) meta.push(readSummary(d.id));
     if (offlineIds[d.id]) meta.push("offline gespeichert");
+    /* Links deutlich als Link (F-065): Gold, unterstrichen, Pfeil und Zieladresse */
+    if (d.kind === "link") {
+      var host = "";
+      try { host = new URL(d.url).hostname.replace(/^www\./, ""); } catch (e) { /* ohne Adresse */ }
+      if (host) meta.unshift(host);
+      return '<button type="button" class="file is-link" data-action="doc" data-v="' + d.id + '"><span class="ftype">' + typeTag(d) + '</span><span><b>' + esc(d.title) + ' <span class="link-arrow" aria-hidden="true">↗</span></b><span class="sub">Link öffnen · ' + esc(meta.join(" · ")) + "</span></span></button>";
+    }
     return '<button type="button" class="file" data-action="doc" data-v="' + d.id + '"><span class="ftype">' + typeTag(d) + "</span><span><b>" + esc(d.title) + '</b><span class="sub">' + esc(meta.join(" · ")) + "</span></span></button>";
   }
   function docById(id) { return documents.filter(function (d) { return d.id === id; })[0]; }
@@ -1369,7 +1393,7 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
     var html = '<p class="meta"><span class="chip ' + p.status + '">' + STATUS_LABEL[p.status] + "</span><span>" + esc(range(p)) + "</span>" + (p.conductor ? "<span>" + esc(p.conductor) + "</span>" : "") + "</p>";
     if (p.hint) html += '<p class="note">' + esc(p.hint) + "</p>";
     var lt = p.loeschFelder && !p.deletedAt ? loeschtag(p) : null;
-    if (lead && lt && (lt <= plusDays(todayIso(), 14) || p.aufschub)) {
+    if (isAdmin() && lt && (lt <= plusDays(todayIso(), 14) || p.aufschub)) {
       var ltTxt = lt < todayIso() ? "frühestens 3 Tage nach der Vorwarnung" : "am " + dmy(lt + "T12:00:00");
       html += '<div class="panel"><p><b>Löschregel</b></p><p>Zusagen, Besetzung, Aushilfen und Unterlagen zu diesem Projekt werden ' + esc(ltTxt) +
         " gelöscht. Das Projekt bleibt mit seinen Terminen im Archiv." + (p.aufschub ? " Bereits aufgeschoben." : "") + "</p>" +
@@ -1422,8 +1446,9 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
           var r = resp(p, sid);
           var m = playerOf(p, sid);
           var home = memberOnSeat(sid);
-          var tag = lead ? "button" : "div";
-          var attrs = lead ? ' type="button" data-action="seat" data-pid="' + p.id + '" data-sid="' + sid + '"' : "";
+          var edit = canSeat(p, sid);
+          var tag = edit ? "button" : "div";
+          var attrs = edit ? ' type="button" data-action="seat" data-pid="' + p.id + '" data-sid="' + sid + '"' : "";
           var subWho = r.subName ? ": " + esc(r.subName) : "";
           var sub = r.r === "nein" && r.sub === "zugesagt" ? "abgesagt, Aushilfe" + subWho + " spielt" : r.r === "nein" && r.sub === "angefragt" ? "abgesagt, Aushilfe" + subWho + " angefragt" : r.r === "nein" ? "abgesagt" : "";
           var moved = home && !m ? seatOfMemberIn(p, home.id) : null;
@@ -1661,7 +1686,8 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
     var m = playerOf(p, sid);
     var home = memberOnSeat(sid);
     var acts = [];
-    if (r.r === "offen") { acts.push(["remind", r.reminded ? "Erinnerung erneut vormerken" : "Zum Erinnern vormerken", " primary"]); acts.push(["set-ja", "Als Zusage eintragen", ""]); acts.push(["set-nein", "Als Absage eintragen", ""]); }
+    var lead = isLead();
+    if (r.r === "offen") { if (lead) acts.push(["remind", r.reminded ? "Erinnerung erneut vormerken" : "Zum Erinnern vormerken", " primary"]); acts.push(["set-ja", "Als Zusage eintragen", lead ? "" : " primary"]); acts.push(["set-nein", "Als Absage eintragen", ""]); }
     if (r.r === "ja") acts.push(["set-nein", "Als Absage eintragen", ""]);
     if (r.r === "nein" && !r.sub) acts.push(["sub-ask", "Aushilfe als angefragt markieren", " primary"]);
     if (r.r === "nein" && r.sub === "angefragt") { acts.push(["sub-yes", "Aushilfe hat zugesagt", " primary"]); acts.push(["sub-no", "Aushilfe hat abgesagt", ""]); }
@@ -1670,7 +1696,8 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
     var stateText = r.r === "ja" ? "Hat zugesagt." : r.r === "offen" ? (r.reminded ? "Noch keine Rückmeldung, zum Erinnern vorgemerkt." : "Noch keine Rückmeldung.")
       : r.sub === "zugesagt" ? "Hat abgesagt, die Aushilfe spielt." : r.sub === "angefragt" ? "Hat abgesagt, Aushilfe ist angefragt." : "Hat abgesagt, noch keine Aushilfe.";
     var cur = p.players[sid] || "";
-    var others = members.filter(function (x) { return x.active && (!home || x.id !== home.id); })
+    var g = gruppe(SEAT[sid].reg);
+    var others = members.filter(function (x) { return x.active && (!home || x.id !== home.id) && (lead || (g && gruppe(x.register) === g)); })
       .sort(function (a, b) { return (a.seat ? SEAT_IDX[a.seat] : 99) - (b.seat ? SEAT_IDX[b.seat] : 99) || a.name.localeCompare(b.name); });
     var playerForm = '<form id="f-player" class="seat-form" novalidate><div class="fld"><label for="f-pl">Wer spielt diesen Platz in diesem Projekt?</label><select id="f-pl" name="member">' +
       '<option value="">' + (home ? "Stammspieler: " + esc(home.name) : "Stammplatz (noch frei)") + "</option>" +
@@ -1678,7 +1705,7 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
       '</select></div><div class="btns"><button type="submit" class="btn">Spieler übernehmen</button></div></form>';
     var subForm = r.r === "nein" ? '<form id="f-subname" class="seat-form" novalidate><div class="fld"><label for="f-sn">Name der Aushilfe</label>' +
       '<input id="f-sn" name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Vor- und Nachname" value="' + esc(r.subName || "") + '"></div>' +
-      '<p class="note">Nur die Leitung sieht Aushilfen und ihre Namen.</p><div class="btns"><button type="submit" class="btn">Name speichern</button></div></form>' : "";
+      '<p class="note">Aushilfen und ihre Namen sehen nur die Leitung und das eigene Register.</p><div class="btns"><button type="submit" class="btn">Name speichern</button></div></form>' : "";
     openSheet('<h2 id="sheet-title">' + SEAT[sid].label + '</h2><p class="note">' + (m ? esc(m.name) + " · " : "") + esc(p.title) + " · " + stateText + (r.subName ? " Aushilfe: " + esc(r.subName) + "." : "") + "</p>" +
       '<div class="btns">' + acts.map(function (a) {
         return '<button type="button" class="btn' + a[2] + '" data-action="seatact" data-pid="' + p.id + '" data-sid="' + sid + '" data-v="' + a[0] + '">' + a[1] + "</button>";
@@ -1998,8 +2025,8 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
         ans === "ja" ? "Zusage gespeichert" : ans === "nein" ? "Absage gespeichert. Die Leitung sieht es sofort." : "Rückmeldung zurückgenommen");
       return;
     }
-    else if (a === "seat" && p && isLead()) { seatSheet(p, el.getAttribute("data-sid")); return; }
-    else if (a === "seatact" && p && isLead()) { closeSheet(); seatAct(p, el.getAttribute("data-sid"), v); return; }
+    else if (a === "seat" && p && canSeat(p, el.getAttribute("data-sid"))) { seatSheet(p, el.getAttribute("data-sid")); return; }
+    else if (a === "seatact" && p && canSeat(p, el.getAttribute("data-sid"))) { closeSheet(); seatAct(p, el.getAttribute("data-sid"), v); return; }
     else if (a === "remindall" && p && isLead()) {
       var rows = p.seats.filter(function (sid) { return resp(p, sid).r === "offen"; }).map(function (sid) {
         return { project_id: p.id, seat: sid, answer: "offen", reminded_at: new Date().toISOString() };
@@ -2011,7 +2038,7 @@ button.file:active { background: var(--tap); box-shadow: var(--press); }
       run(async function () { await sb.from("projects").update({ status: "zugesagt" }).eq("id", p.id).then(chk); notify({ art: "projekt", project_id: p.id }); }, "Projekt zugesagt. Die Besetzung ist jetzt offen für Rückmeldungen.");
       return;
     }
-    else if (a === "aufschieben" && p && isLead()) {
+    else if (a === "aufschieben" && p && isAdmin()) {
       var neuTag = null;
       run(async function () {
         var r = chk(await sb.rpc("loeschung_aufschieben", { p_project_id: p.id }));
